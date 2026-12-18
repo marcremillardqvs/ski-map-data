@@ -19,10 +19,17 @@ python3 "$HERE/hrrr_img.py"; python3 "$HERE/hrrr_w.py"
 # GFS 0.25 deg: depth, snowfall, temperature, wind -> grids + per-resort values
 python3 "$HERE/snow2.py" "$GFS"
 # measured snow depth at weather stations (GHCN-Daily, last days)
-Y=$(date -u +%Y); CUT=$(date -u -d '5 days ago' +%Y%m%d)
-curl -sSf -o "$WORK/ghcn/stations.txt" https://noaa-ghcn-pds.s3.amazonaws.com/ghcnd-stations.txt
-curl -sSf https://noaa-ghcn-pds.s3.amazonaws.com/csv.gz/by_year/$Y.csv.gz | gunzip -c | awk -F, -v c=$CUT '$3=="SNWD" && $2>=c' > "$WORK/ghcn/snwd_dec.csv"
-python3 "$HERE/stations.py"; python3 "$HERE/station_corr.py"
+# NOAA's yearly file can lag by days, so take the last 14 days of it; if it fails, keep the uncorrected map
+stations_step(){
+  Y=$(date -u +%Y); CUT=$(date -u -d '14 days ago' +%Y%m%d); Y0=${CUT:0:4}
+  curl -sSf -o "$WORK/ghcn/stations.txt" https://noaa-ghcn-pds.s3.amazonaws.com/ghcnd-stations.txt
+  : > "$WORK/ghcn/snwd_dec.csv"
+  for y in $(echo $Y0 $Y | tr ' ' '\n' | sort -u); do
+    curl -sSf https://noaa-ghcn-pds.s3.amazonaws.com/csv.gz/by_year/$y.csv.gz | gunzip -c | awk -F, -v c=$CUT '$3=="SNWD" && $2>=c' >> "$WORK/ghcn/snwd_dec.csv"
+  done
+  python3 "$HERE/stations.py" && python3 "$HERE/station_corr.py"
+}
+stations_step || echo "::warning::Station snow reports unavailable this run; snow map not station-corrected"
 # rain and ice risk, applied to the index
 rm -f "$WORK/resorts_pre_ice.json"; python3 "$HERE/ice.py" "$GFS"
 python3 - <<'PY'
